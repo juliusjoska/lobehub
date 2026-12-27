@@ -35,4 +35,11 @@ describe('operationStart', () => {
       ),
     ).toMatchObject({ metadata: { a: 1 }, model: null, startedAt, workspaceId: 'workspace' });
   });
+
+  it('refuses metadata keys the server owns', () => {
+    expect(() =>
+      operationStart({ metadata: { loop: true }, operationId: 'op' }, 'user'),
+    ).toThrow('Operation metadata is server-owned');
+  });
+
 });
