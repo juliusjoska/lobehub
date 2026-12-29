@@ -161,6 +161,40 @@ export const chatModeAllowedToolIds = [
 export const groupSupervisorToolIds = [GroupManagementManifest.identifier];
 
 /**
+ * Builtin tools that belong to system/internal roles or core runtime
+ * infrastructure rather than user-attachable agent plugins.
+ *
+ * Used to exclude internal tools from `<available_plugins>` (agent-management
+ * plugin catalog) and to distinguish internal tools from typos in
+ * `activateTools` error explanations.
+ */
+export const internalBuiltinToolIds = [
+  AcceptanceEvidenceManifest.identifier,
+  AgentBuilderManifest.identifier,
+  AgentManagementManifest.identifier,
+  agentSignalFeedbackIntentManifest.identifier,
+  agentSignalReflectionManifest.identifier,
+  agentSignalReviewManifest.identifier,
+  agentSignalSkillCuratorManifest.identifier,
+  agentSignalSkillManagementManifest.identifier,
+  AttachmentsManifest.identifier,
+  BriefManifest.identifier,
+  GoalReportManifest.identifier,
+  GoalSupervisorManifest.identifier,
+  GroupAgentBuilderManifest.identifier,
+  ...groupSupervisorToolIds,
+  LobeActivatorManifest.identifier,
+  PageAgentManifest.identifier,
+  ProjectManifest.identifier,
+  selfFeedbackIntentManifest.identifier,
+  SkillMaintainerManifest.identifier,
+  SkillsManifest.identifier,
+  UserInteractionManifest.identifier,
+  VerifyToolManifest.identifier,
+  WebhookDeliveryManifest.identifier,
+];
+
+/**
  * Tool IDs whose enabled state is decided by runtime / system conditions
  * (e.g. cloud runtime, agent has documents attached, knowledge base configured,
  * desktop gateway available), NOT by the user's plugin selection.

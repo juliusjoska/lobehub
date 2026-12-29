@@ -1,9 +1,10 @@
+import { builtinTools, internalBuiltinToolIds } from '@lobechat/builtin-tools';
 import { DEFAULT_MODEL } from '@lobechat/business-const';
 import { getConnectorCatalog } from '@lobechat/const';
 import { describe, expect, it, vi } from 'vitest';
 
 import { gatherContextFacts } from './gatherContextFacts';
-import { listOfficialTools } from './officialTools';
+import { listAvailablePlugins, listOfficialTools } from './officialTools';
 import type { ContextFactProviders, ContextFactRequest } from './types';
 
 const request = (overrides: Partial<ContextFactRequest> = {}): ContextFactRequest => ({
@@ -528,7 +529,46 @@ describe('gatherContextFacts', () => {
       expect(ctx.availableProviders).toEqual([{ id: 'openai', models: [], name: 'OpenAI' }]);
       const types = new Set(ctx.availablePlugins?.map((p) => p.type));
       expect(types).toEqual(new Set(['builtin', 'composio', 'lobehub-skill', 'custom']));
-      expect(ctx.availablePlugins?.map((p) => p.identifier)).not.toContain('builtin-agent-builder');
+      const pluginIds = ctx.availablePlugins?.map((p) => p.identifier) ?? [];
+      expect(pluginIds).not.toContain('builtin-agent-builder');
+      expect(pluginIds).not.toContain('builtin-group-management');
+      expect(pluginIds).not.toContain('builtin-verify');
+      expect(pluginIds).not.toContain('builtin-acceptance-evidence');
+      expect(pluginIds).not.toContain('agent-signal-review');
+      expect(pluginIds).not.toContain('builtin-skills');
+      expect(pluginIds).not.toContain('lobe-activator');
+      expect(pluginIds).toContain('lobe-web-browsing');
+      expect(pluginIds).toContain('lobe-cloud-sandbox');
+      expect(pluginIds).toContain('lobe-task');
+    });
+
+    it('excludes every non-discoverable internal builtin tool from listAvailablePlugins while keeping device capabilities', () => {
+      const desktopDeviceCapabilities = new Set([
+        'lobe-browser',
+        'builtin-computer-use',
+        'lobe-local-system',
+      ]);
+      const internalSet = new Set(internalBuiltinToolIds);
+      const leakedNonDiscoverable = builtinTools
+        .filter(
+          (tool) =>
+            tool.discoverable === false &&
+            !desktopDeviceCapabilities.has(tool.identifier) &&
+            !internalSet.has(tool.identifier),
+        )
+        .map((tool) => tool.identifier);
+
+      expect(leakedNonDiscoverable).toEqual([]);
+
+      const pluginIds = new Set(
+        listAvailablePlugins({ composio: false, lobehubSkill: false }).map((p) => p.identifier),
+      );
+      for (const internalId of internalBuiltinToolIds) {
+        expect(pluginIds.has(internalId)).toBe(false);
+      }
+      for (const desktopId of desktopDeviceCapabilities) {
+        expect(pluginIds.has(desktopId)).toBe(true);
+      }
     });
 
     it('leaves tools gated off for the user out of the plugin catalog', async () => {

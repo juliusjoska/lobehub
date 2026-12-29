@@ -411,8 +411,8 @@ describe('skillsRuntime', () => {
       'user-1',
       'workspace-1',
       false,
-      // These runtimes carry no run context, so there is no operation to forward.
       undefined,
+      { agentId: undefined, topicId: 'topic-1' },
     );
     expect(mocks.sandboxService.callTool).toHaveBeenCalledWith('runCommand', {
       command: 'LOBEHUB_WORKSPACE_ID=workspace-1 npx -y @lobehub/cli agent edit agt_123',
@@ -444,8 +444,8 @@ describe('skillsRuntime', () => {
       'user-1',
       'workspace-1',
       false,
-      // These runtimes carry no run context, so there is no operation to forward.
       undefined,
+      { agentId: 'agent-1', topicId: 'topic-1' },
     );
   });
 
@@ -479,6 +479,7 @@ describe('skillsRuntime', () => {
       'workspace-1',
       false,
       'op-abc',
+      { agentId: undefined, topicId: 'topic-1' },
     );
   });
 
@@ -507,9 +508,8 @@ describe('skillsRuntime', () => {
       'user-1',
       'workspace-1',
       false,
-      // No run context here, so there is no operation for a dispatch to be
-      // attributed to.
       undefined,
+      { agentId: undefined, topicId: 'topic-1' },
     );
     expect(mocks.sandboxService.callTool).toHaveBeenCalledWith(
       'execScript',

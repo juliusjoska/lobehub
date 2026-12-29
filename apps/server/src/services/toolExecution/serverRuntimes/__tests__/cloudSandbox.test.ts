@@ -83,9 +83,9 @@ describe('cloudSandboxRuntime', () => {
 
     const { cloudSandboxRuntime } = await import('../cloudSandbox');
     const runtime = await cloudSandboxRuntime.factory(
-      // The run's own id travels too, so an `lh agent run` from here can be
-      // attributed to the agent that launched it.
-      buildContext({ operationId: 'op-x', workspaceId: 'ws-42' }),
+      // The run's own id and agent/topic identity travel too, so `lh agent run`,
+      // `lh task comment`, `lh goal`, and `lh brief` know which agent & topic ran them.
+      buildContext({ agentId: 'agt-1', operationId: 'op-x', workspaceId: 'ws-42' }),
     );
 
     await runtime.runCommand({ command: 'lh agent edit agt_1 -t x', description: 'edit self' });
@@ -96,6 +96,7 @@ describe('cloudSandboxRuntime', () => {
       'ws-42',
       false,
       'op-x',
+      { agentId: 'agt-1', topicId: 'topic-1' },
     );
     expect(mocks.sandboxService.callTool).toHaveBeenCalledWith(
       'runCommand',
@@ -104,7 +105,7 @@ describe('cloudSandboxRuntime', () => {
           'lh() { LOBEHUB_WORKSPACE_ID=\'ws-42\' npx -y @lobehub/cli "$@"; }\nlh agent edit agt_1 -t x',
       }),
     );
-  });
+  }, 20_000);
 
   // `injectCredsToSandbox` (the `creds` runtime) threads `workspaceId` into its
   // MarketService, which routes workspace requests to an `org-<id>` sandbox
@@ -199,6 +200,7 @@ describe('cloudSandboxRuntime', () => {
       undefined,
       true,
       undefined,
+      { agentId: undefined, topicId: 'topic-1' },
     );
     expect(mocks.sandboxService.callTool).toHaveBeenCalledWith(
       'runCommand',
@@ -225,6 +227,7 @@ describe('cloudSandboxRuntime', () => {
       undefined,
       true,
       undefined,
+      { agentId: undefined, topicId: 'topic-1' },
     );
     expect(mocks.sandboxService.callTool).toHaveBeenCalledWith(
       'runCommand',

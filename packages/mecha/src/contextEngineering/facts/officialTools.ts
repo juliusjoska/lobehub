@@ -1,4 +1,4 @@
-import { builtinTools } from '@lobechat/builtin-tools';
+import { builtinTools, internalBuiltinToolIds } from '@lobechat/builtin-tools';
 import { type ConnectorCatalogItem, getConnectorCatalog } from '@lobechat/const';
 import type { AvailablePluginInfo, OfficialToolItem } from '@lobechat/context-engine';
 
@@ -8,15 +8,11 @@ const connectorIdentifier = (item: ConnectorCatalogItem) =>
   item.type === 'lobehub' ? item.provider.id : item.serverType.identifier;
 
 /**
- * Tools that only make sense for the agent they ship with; never offered as
- * something to create a new agent with.
+ * Tools that only make sense for the system/internal agent or runtime
+ * infrastructure they ship with; never offered in `<available_plugins>` as
+ * something to attach to a new agent.
  */
-const INTERNAL_TOOLS = new Set([
-  'lobe-agent-management',
-  'builtin-agent-builder',
-  'builtin-group-agent-builder',
-  'builtin-page-agent',
-]);
+const INTERNAL_TOOLS = new Set(internalBuiltinToolIds);
 
 /**
  * The official tool catalog as the agent / group builder prompt lists it:

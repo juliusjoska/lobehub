@@ -324,6 +324,7 @@ class SkillServerRuntimeService implements SkillRuntimeService {
       workspaceId,
       this.shareVisitorBlocked,
       this.operationId,
+      { agentId: this.agentId, topicId: this.topicId },
     );
 
     return { command: result.command, error: result.error };

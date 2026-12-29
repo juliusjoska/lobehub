@@ -131,6 +131,35 @@ describe('preprocessLhCommand', () => {
     const result = await preprocessLhCommand('lh topic list', 'user-1');
 
     expect(result.command).not.toContain('LOBEHUB_OPERATION_ID');
+    expect(result.command).not.toContain('LOBEHUB_AGENT_ID');
+    expect(result.command).not.toContain('LOBEHUB_TOPIC_ID');
+  });
+
+  it('should inject agent and topic identity for sandbox lh commands when provided', async () => {
+    const result = await preprocessLhCommand(
+      'lh task comment T-1 --message "done"',
+      'user-1',
+      'workspace-1',
+      false,
+      'op-1',
+      { agentId: 'agt_123', topicId: 'tpc_456' },
+    );
+
+    expect(result.command).toBe(
+      wrap(
+        'lh task comment T-1 --message "done"',
+        " LOBEHUB_WORKSPACE_ID='workspace-1' LOBEHUB_OPERATION_ID='op-1' LOBEHUB_AGENT_ID='agt_123' LOBEHUB_TOPIC_ID='tpc_456'",
+      ),
+    );
+  });
+
+  it('should omit absent fields in runIdentity and shell-quote values', async () => {
+    const result = await preprocessLhCommand('lh brief list', 'user-1', undefined, false, 'op-1', {
+      agentId: "agt_'quoted",
+    });
+
+    expect(result.command).toContain(String.raw`LOBEHUB_AGENT_ID='agt_'\''quoted'`);
+    expect(result.command).not.toContain('LOBEHUB_TOPIC_ID');
   });
 
   it('should emit the JWT once regardless of how many lh calls the script makes', async () => {

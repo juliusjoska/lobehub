@@ -318,6 +318,17 @@ export const preprocessLhCommand = async (
    * the device and heterogeneous runtimes.
    */
   operationId?: string,
+  /**
+   * Conversation and agent identity for this run (`context.agentId`,
+   * `context.topicId`), mirroring {@link buildDeviceLhEnv}. Commands that act
+   * for the current run (`lh task comment`, `lh goal`, `lh brief`, `lh topic
+   * send`) require `LOBEHUB_AGENT_ID` / `LOBEHUB_TOPIC_ID` to attribute the
+   * author and topic.
+   */
+  runIdentity?: {
+    agentId?: string;
+    topicId?: string;
+  },
 ): Promise<PreprocessResult> => {
   if (!isLhCommand(command)) {
     return { command, isLhCommand: false, skipSkillLookup: false };
@@ -355,6 +366,12 @@ export const preprocessLhCommand = async (
       `LOBEHUB_SERVER=${shellSingleQuote(serverUrl)}`,
       ...(workspaceId ? [`LOBEHUB_WORKSPACE_ID=${shellSingleQuote(workspaceId)}`] : []),
       ...(operationId ? [`LOBEHUB_OPERATION_ID=${shellSingleQuote(operationId)}`] : []),
+      ...(runIdentity?.agentId
+        ? [`LOBEHUB_AGENT_ID=${shellSingleQuote(runIdentity.agentId)}`]
+        : []),
+      ...(runIdentity?.topicId
+        ? [`LOBEHUB_TOPIC_ID=${shellSingleQuote(runIdentity.topicId)}`]
+        : []),
     ].join(' ');
 
     const finalCommand = buildCliShimCommand({

@@ -40,8 +40,12 @@ const SHELL_TOOL_NAMES = new Set(['execScript', 'runCommand']);
 const withLhPreprocessing = (
   service: ISandboxService,
   resolve: {
+    /** Acting agent id, so `lh task comment` / `lh goal` / `lh brief` can attribute the author. */
+    agentId: string | undefined;
     /** This run's operation, so an `lh agent run` from here is attributed to its agent. */
     operationId: string | undefined;
+    /** Current topic id, so `lh` subcommands know which conversation the run belongs to. */
+    topicId: string;
     userId: string;
     /** Raw context workspace id, log-only — cheap to read, unlike {@link resolveContentWorkspaceId}. */
     workspaceIdHint: string | undefined;
@@ -104,6 +108,7 @@ const withLhPreprocessing = (
       workspaceId,
       resolve.isShareVisitor,
       resolve.operationId,
+      { agentId: resolve.agentId, topicId: resolve.topicId },
     );
 
     if (result.error) {
@@ -145,6 +150,7 @@ export const cloudSandboxRuntime: ServerRuntimeRegistration = {
     const serverDB = context.serverDB;
     const userId = context.userId;
     const preprocessed = withLhPreprocessing(sandboxService, {
+      agentId: context.agentId,
       feishuAuth: () =>
         resolveFeishuCliAuth(serverDB, userId, {
           agentId: context.agentId,
@@ -153,6 +159,7 @@ export const cloudSandboxRuntime: ServerRuntimeRegistration = {
         }),
       isShareVisitor: Boolean(context.agentShareVisitor) || !!context.answersSomeoneElse,
       operationId: context.operationId,
+      topicId: context.topicId,
       userId: context.userId,
       workspaceId: async () => workspaceId,
       workspaceIdHint: workspaceId,
