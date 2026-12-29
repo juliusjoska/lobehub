@@ -338,6 +338,7 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way agentruntime.A
 	}
 	t.rebase(base.Compress(group, s.Rows, s.Groups))
 	t.Found = nil
+	t.Guard = agentruntime.RefreshRepeatGuardAfterCompaction(t.Guard)
 	t.write(write{Summarized: &summaryText{ID: s.ID, Text: text, Sources: texts(s.Groups)}})
 	t.change.Progress = true
 	t.show("compression_complete", js.Obj("messageGroupId", s.ID, "model", way.Model.ID, "provider", way.Model.Provider, "strategy", way.Strategy))
