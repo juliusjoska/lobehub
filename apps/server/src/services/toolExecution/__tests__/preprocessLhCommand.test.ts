@@ -78,12 +78,51 @@ const wrap = (command: string, extraEnv = '') =>
   ].join('\n');
 
 describe('preprocessLhCommand', () => {
-  it('should return unchanged command for non-lh commands', async () => {
-    const result = await preprocessLhCommand('echo hello', 'user-1');
+  // Regression: a script written in an earlier step (`bash /tmp/run.sh`,
+  // `python3 -c "from dev import run"`) does not contain the literal word `lh`,
+  // so gating the shim on `isLhCommand` left child invocations falling through
+  // to the sandbox's unauthenticated `lh` with "No authentication found".
+  it('should inject the auth shim for shell commands that do not literally mention lh', async () => {
+    const result = await preprocessLhCommand('bash /tmp/run.sh', 'user-1');
 
     expect(result.isLhCommand).toBe(false);
     expect(result.skipSkillLookup).toBe(false);
-    expect(result.command).toBe('echo hello');
+    expect(result.command).toBe(wrap('bash /tmp/run.sh'));
+  });
+
+  it('should leave empty or whitespace-only commands unchanged without signing', async () => {
+    mockSignUserJWT.mockClear();
+
+    const result = await preprocessLhCommand('   ', 'user-1');
+
+    expect(result.isLhCommand).toBe(false);
+    expect(result.command).toBe('   ');
+    expect(mockSignUserJWT).not.toHaveBeenCalled();
+  });
+
+  // Security: page scope skips human confirmation for shell commands that do
+  // not match `LH_COMMAND_PATTERN`, so it passes `onlyWhenLhMentioned: true`
+  // to keep user credentials out of unconfirmed commands.
+  it('should skip the shim when onlyWhenLhMentioned is set and the command does not mention lh', async () => {
+    mockSignUserJWT.mockClear();
+
+    const result = await preprocessLhCommand('bash /tmp/run.sh', 'user-1', {
+      onlyWhenLhMentioned: true,
+    });
+
+    expect(result.isLhCommand).toBe(false);
+    expect(result.skipSkillLookup).toBe(false);
+    expect(result.command).toBe('bash /tmp/run.sh');
+    expect(mockSignUserJWT).not.toHaveBeenCalled();
+  });
+
+  it('should still inject the shim when onlyWhenLhMentioned is set and the command mentions lh', async () => {
+    const result = await preprocessLhCommand('lh doc edit docs_1 -b x', 'user-1', {
+      onlyWhenLhMentioned: true,
+    });
+
+    expect(result.isLhCommand).toBe(true);
+    expect(result.command).toBe(wrap('lh doc edit docs_1 -b x'));
   });
 
   it('should prepend the auth shim and keep the command verbatim', async () => {
@@ -95,34 +134,47 @@ describe('preprocessLhCommand', () => {
   });
 
   it('should inject workspace scope for lh commands from workspace runs', async () => {
-    const result = await preprocessLhCommand('lh agent view agt_123', 'user-1', 'workspace-1');
+    const result = await preprocessLhCommand('lh agent view agt_123', 'user-1', {
+      workspaceId: 'workspace-1',
+    });
 
     expect(result.command).toBe(
       wrap('lh agent view agt_123', " LOBEHUB_WORKSPACE_ID='workspace-1'"),
     );
   });
 
-  it('should hand the run its own operation id, so a sandbox dispatch can be attributed', async () => {
-    const result = await preprocessLhCommand(
-      'lh agent run -a agt_123 -p hi',
-      'user-1',
-      'workspace-1',
-      false,
-      'op-1',
-    );
+  it('should hand the run its operation, agent, and topic ids for CLI attribution', async () => {
+    const result = await preprocessLhCommand('lh task comment T-1 -m "done"', 'user-1', {
+      agentId: 'agt_123',
+      operationId: 'op-1',
+      topicId: 'tpc_456',
+      workspaceId: 'workspace-1',
+    });
 
     expect(result.command).toBe(
       wrap(
-        'lh agent run -a agt_123 -p hi',
-        " LOBEHUB_WORKSPACE_ID='workspace-1' LOBEHUB_OPERATION_ID='op-1'",
+        'lh task comment T-1 -m "done"',
+        " LOBEHUB_WORKSPACE_ID='workspace-1' LOBEHUB_OPERATION_ID='op-1' LOBEHUB_AGENT_ID='agt_123' LOBEHUB_TOPIC_ID='tpc_456'",
       ),
     );
   });
 
-  it('should omit the operation id when the caller has no run context', async () => {
+  it('should shell-escape agentId and topicId containing quotes', async () => {
+    const result = await preprocessLhCommand('lh task comment T-1 -m hi', 'user-1', {
+      agentId: "agt-'1",
+      topicId: "tpc-'2",
+    });
+
+    expect(result.command).toContain(String.raw`LOBEHUB_AGENT_ID='agt-'\''1'`);
+    expect(result.command).toContain(String.raw`LOBEHUB_TOPIC_ID='tpc-'\''2'`);
+  });
+
+  it('should omit the run identity vars when the caller has no run context', async () => {
     const result = await preprocessLhCommand('lh topic list', 'user-1');
 
     expect(result.command).not.toContain('LOBEHUB_OPERATION_ID');
+    expect(result.command).not.toContain('LOBEHUB_AGENT_ID');
+    expect(result.command).not.toContain('LOBEHUB_TOPIC_ID');
   });
 
   it('should emit the JWT once regardless of how many lh calls the script makes', async () => {
@@ -162,7 +214,7 @@ describe('preprocessLhCommand', () => {
     expect(result.command).toContain(String.raw`LOBEHUB_JWT='jwt-with-'\''quote'`);
   });
 
-  it('should return error when JWT signing fails', async () => {
+  it('should return error when JWT signing fails for an explicit lh command', async () => {
     mockSignUserJWT.mockRejectedValueOnce(new Error('sign failed'));
 
     const result = await preprocessLhCommand('lh topic list', 'user-1');
@@ -170,6 +222,16 @@ describe('preprocessLhCommand', () => {
     expect(result.isLhCommand).toBe(true);
     expect(result.error).toBe('Failed to authenticate for CLI execution');
     expect(result.command).toBe('lh topic list');
+  });
+
+  it('should fall back to the unchanged command when JWT signing fails for a non-lh command', async () => {
+    mockSignUserJWT.mockRejectedValueOnce(new Error('sign failed'));
+
+    const result = await preprocessLhCommand('echo hello', 'user-1');
+
+    expect(result.isLhCommand).toBe(false);
+    expect(result.error).toBeUndefined();
+    expect(result.command).toBe('echo hello');
   });
 
   // Belt-and-braces guard: `serverRuntimes/cloudSandbox.ts` already
@@ -180,7 +242,9 @@ describe('preprocessLhCommand', () => {
   it('should refuse and never sign a JWT when shareVisitorBlocked is set', async () => {
     mockSignUserJWT.mockClear();
 
-    const result = await preprocessLhCommand('lh topic list', 'user-1', undefined, true);
+    const result = await preprocessLhCommand('lh topic list', 'user-1', {
+      shareVisitorBlocked: true,
+    });
 
     expect(result.isLhCommand).toBe(true);
     expect(result.error).toBe('The LobeHub CLI is unavailable in shared conversations.');
@@ -194,19 +258,26 @@ describe('preprocessLhCommand', () => {
     mockSignUserJWT.mockClear();
 
     const command = "echo 'the lh CLI is unavailable here'";
-    const result = await preprocessLhCommand(command, 'user-1', undefined, true);
+    const result = await preprocessLhCommand(command, 'user-1', {
+      shareVisitorBlocked: true,
+    });
 
     expect(result.error).toBeUndefined();
     expect(result.command).toBe(command);
     expect(mockSignUserJWT).not.toHaveBeenCalled();
   });
 
-  it('should leave a non-lh command untouched even when shareVisitorBlocked is set', async () => {
-    const result = await preprocessLhCommand('echo hello', 'user-1', undefined, true);
+  it('should leave a non-lh command untouched and never sign when shareVisitorBlocked is set', async () => {
+    mockSignUserJWT.mockClear();
+
+    const result = await preprocessLhCommand('bash /tmp/run.sh', 'user-1', {
+      shareVisitorBlocked: true,
+    });
 
     expect(result.isLhCommand).toBe(false);
     expect(result.error).toBeUndefined();
-    expect(result.command).toBe('echo hello');
+    expect(result.command).toBe('bash /tmp/run.sh');
+    expect(mockSignUserJWT).not.toHaveBeenCalled();
   });
 });
 
@@ -238,6 +309,7 @@ describe('preprocessLhCommand in a real shell', () => {
         'case $1 in',
         `  fail) echo ran >> '${fakeBin}/runs'; exit 3 ;;`,
         '  cat) cat ;;',
+        '  id) echo "agent=${LOBEHUB_AGENT_ID:-none} topic=${LOBEHUB_TOPIC_ID:-none} op=${LOBEHUB_OPERATION_ID:-none}" ;;',
         '  *) echo "cli jwt=${LOBEHUB_JWT:-none}" ;;',
         'esac',
       ].join('\n'),
@@ -366,6 +438,28 @@ describe('preprocessLhCommand in a real shell', () => {
     await runWith('lh whoami', { LH_TEST_UNPUBLISHED: '0.0.98' });
 
     expect(readFileSync(path.join(fakeBin, 'npx.log'), 'utf8')).toBe('no token\nno token\n');
+  });
+
+  it('authenticates an lh invoked inside a helper script without mentioning lh in the outer command', async () => {
+    const script = path.join(fakeBin, 'helper.sh');
+    writeFileSync(script, '#!/bin/sh\nlh whoami\n');
+    chmodSync(script, 0o755);
+
+    expect(await run(`sh '${script}'`)).toBe('cli jwt=mock-jwt-token\n');
+  });
+
+  it('passes LOBEHUB_AGENT_ID and LOBEHUB_TOPIC_ID into the CLI process', async () => {
+    const script = path.join(fakeBin, 'check-id.sh');
+    writeFileSync(script, '#!/bin/sh\nlh id\n');
+    chmodSync(script, 0o755);
+    const { command: prepared } = await preprocessLhCommand(`sh '${script}'`, 'user-1', {
+      agentId: 'agt_1',
+      operationId: 'op_1',
+      topicId: 'tpc_1',
+    });
+
+    const stdout = execFileSync('/bin/sh', ['-c', prepared], { encoding: 'utf8', env: shellEnv() });
+    expect(stdout).toBe('agent=agt_1 topic=tpc_1 op=op_1\n');
   });
 
   it('authenticates an lh the shell resolves itself', async () => {

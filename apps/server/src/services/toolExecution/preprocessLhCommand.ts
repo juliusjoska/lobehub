@@ -294,22 +294,19 @@ const lhWrapperBody = (envAssignments: string) =>
  * workspace: without it the CLI resolves to personal scope and a workspace
  * agent cannot even find itself.
  */
-export const preprocessLhCommand = async (
-  command: string,
-  userId: string,
-  workspaceId?: string,
+export interface PreprocessLhCommandOptions {
   /**
-   * Belt-and-braces guard: true when the caller is executing inside an Agent
-   * Share visitor's run (`context.agentShareVisitor` set). The visitor's
-   * shell command is model-supplied and the visitor fully controls it, so
-   * minting `signUserJWT(userId)` here would hand them a JWT scoped to the
-   * CREATOR's own account inside a shell they control.
-   * `serverRuntimes/cloudSandbox.ts` already short-circuits before ever
-   * reaching this function for a share-visitor `lh` command — this second
-   * check exists so the refusal doesn't rely solely on that caller
-   * remembering to keep re-checking it.
+   * The agent executing this run (`context.agentId`), injected as
+   * `LOBEHUB_AGENT_ID` so CLI commands like `lh task comment` can attribute
+   * actions to the agent instead of refusing to post as the user.
    */
-  shareVisitorBlocked = false,
+  agentId?: string;
+  /**
+   * Only inject the shim when `isLhCommand(command)` matches. Used by page
+   * scope, where `runCommand` skips human confirmation unless the command text
+   * itself matches `LH_COMMAND_PATTERN` (see `pageScope.ts`).
+   */
+  onlyWhenLhMentioned?: boolean;
   /**
    * The run this command belongs to (`context.operationId`). Every other runtime
    * hands its process its own `LOBEHUB_OPERATION_ID`; without it here, an agent
@@ -317,16 +314,58 @@ export const preprocessLhCommand = async (
    * cannot be attributed as the sender, and the feature silently works only on
    * the device and heterogeneous runtimes.
    */
-  operationId?: string,
+  operationId?: string;
+  /**
+   * Belt-and-braces guard: true when the caller is executing inside an Agent
+   * Share visitor's run (`context.agentShareVisitor` or
+   * `context.answersSomeoneElse` set). The visitor's shell command is
+   * model-supplied and the visitor fully controls it, so minting
+   * `signUserJWT(userId)` here would hand them a JWT scoped to the CREATOR's
+   * own account inside a shell they control.
+   * `serverRuntimes/cloudSandbox.ts` already short-circuits before ever
+   * reaching this function for a share-visitor `lh` command — this second
+   * check exists so the refusal doesn't rely solely on that caller
+   * remembering to keep re-checking it.
+   */
+  shareVisitorBlocked?: boolean;
+  /**
+   * The topic this run belongs to (`context.topicId`), injected as
+   * `LOBEHUB_TOPIC_ID` so CLI commands can link comments and runs back to the
+   * originating conversation.
+   */
+  topicId?: string;
+  /**
+   * Workspace scope (`LOBEHUB_WORKSPACE_ID`). Without it the CLI resolves to
+   * personal scope and a workspace agent cannot find itself.
+   */
+  workspaceId?: string;
+}
+
+export const preprocessLhCommand = async (
+  command: string,
+  userId: string,
+  options: PreprocessLhCommandOptions = {},
 ): Promise<PreprocessResult> => {
-  if (!isLhCommand(command)) {
+  const {
+    agentId,
+    onlyWhenLhMentioned = false,
+    operationId,
+    shareVisitorBlocked = false,
+    topicId,
+    workspaceId,
+  } = options;
+
+  if (!command.trim()) {
     return { command, isLhCommand: false, skipSkillLookup: false };
   }
 
+  const mentionsLh = isLhCommand(command);
+
   if (shareVisitorBlocked) {
     // Never mint for a visitor. Only refuse an actual `lh` invocation: a
-    // command that merely mentions `lh` runs unchanged, and any `lh` it reaches
-    // indirectly just meets the sandbox's own unauthenticated install.
+    // command that merely mentions `lh` (or runs a script without calling `lh`
+    // directly) runs unchanged, and any `lh` it reaches indirectly just meets
+    // the sandbox's own unauthenticated install.
     if (!isDirectLhInvocation(command)) {
       return { command, isLhCommand: false, skipSkillLookup: false };
     }
@@ -340,6 +379,13 @@ export const preprocessLhCommand = async (
     };
   }
 
+  // Page scope skips human confirmation on shell commands that do not match
+  // `LH_COMMAND_PATTERN` (see `pageScope.ts`). Keep the shim gated on the same
+  // predicate there so an unconfirmed command never receives user credentials.
+  if (onlyWhenLhMentioned && !mentionsLh) {
+    return { command, isLhCommand: false, skipSkillLookup: false };
+  }
+
   try {
     const jwt = await signUserJWT(userId);
 
@@ -350,6 +396,8 @@ export const preprocessLhCommand = async (
       `LOBEHUB_SERVER=${shellSingleQuote(serverUrl)}`,
       ...(workspaceId ? [`LOBEHUB_WORKSPACE_ID=${shellSingleQuote(workspaceId)}`] : []),
       ...(operationId ? [`LOBEHUB_OPERATION_ID=${shellSingleQuote(operationId)}`] : []),
+      ...(agentId ? [`LOBEHUB_AGENT_ID=${shellSingleQuote(agentId)}`] : []),
+      ...(topicId ? [`LOBEHUB_TOPIC_ID=${shellSingleQuote(topicId)}`] : []),
     ].join(' ');
 
     const finalCommand = buildCliShimCommand({
@@ -366,14 +414,20 @@ export const preprocessLhCommand = async (
     });
 
     log(
-      'Intercepted lh command for user %s (workspace %s), shim injected',
+      'Prepared lh shim for user %s (workspace %s, directMention=%s)',
       userId,
       workspaceId ?? 'personal',
+      mentionsLh,
     );
 
-    return { command: finalCommand, isLhCommand: true, skipSkillLookup: true };
+    return { command: finalCommand, isLhCommand: mentionsLh, skipSkillLookup: mentionsLh };
   } catch (error) {
     log('Failed to sign user JWT for lh command: %O', error);
+    if (!mentionsLh) {
+      // Do not break ordinary shell commands that do not mention `lh` if JWT
+      // signing is unavailable in this environment.
+      return { command, isLhCommand: false, skipSkillLookup: false };
+    }
     return {
       command,
       error: 'Failed to authenticate for CLI execution',

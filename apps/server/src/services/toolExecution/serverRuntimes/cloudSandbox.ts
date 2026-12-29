@@ -40,8 +40,14 @@ const SHELL_TOOL_NAMES = new Set(['execScript', 'runCommand']);
 const withLhPreprocessing = (
   service: ISandboxService,
   resolve: {
+    /** Executing agent id, injected as `LOBEHUB_AGENT_ID` for CLI attribution. */
+    agentId: string | undefined;
+    /** Whether to gate shim injection on a literal `lh` mention (page scope). */
+    onlyWhenLhMentioned: boolean;
     /** This run's operation, so an `lh agent run` from here is attributed to its agent. */
     operationId: string | undefined;
+    /** Originating topic id, injected as `LOBEHUB_TOPIC_ID`. */
+    topicId: string | undefined;
     userId: string;
     /** Raw context workspace id, log-only — cheap to read, unlike {@link resolveContentWorkspaceId}. */
     workspaceIdHint: string | undefined;
@@ -97,14 +103,17 @@ const withLhPreprocessing = (
       };
     }
 
-    const workspaceId = isLhCommand(command) ? await resolve.workspaceId() : undefined;
-    const result = await preprocessLhCommand(
-      lark.command,
-      resolve.userId,
+    const shouldResolveWorkspace =
+      !resolve.isShareVisitor && (!resolve.onlyWhenLhMentioned || isLhCommand(command));
+    const workspaceId = shouldResolveWorkspace ? await resolve.workspaceId() : undefined;
+    const result = await preprocessLhCommand(lark.command, resolve.userId, {
+      agentId: resolve.agentId,
+      onlyWhenLhMentioned: resolve.onlyWhenLhMentioned,
+      operationId: resolve.operationId,
+      shareVisitorBlocked: resolve.isShareVisitor,
+      topicId: resolve.topicId,
       workspaceId,
-      resolve.isShareVisitor,
-      resolve.operationId,
-    );
+    });
 
     if (result.error) {
       return {
@@ -145,6 +154,7 @@ export const cloudSandboxRuntime: ServerRuntimeRegistration = {
     const serverDB = context.serverDB;
     const userId = context.userId;
     const preprocessed = withLhPreprocessing(sandboxService, {
+      agentId: context.agentId,
       feishuAuth: () =>
         resolveFeishuCliAuth(serverDB, userId, {
           agentId: context.agentId,
@@ -152,7 +162,9 @@ export const cloudSandboxRuntime: ServerRuntimeRegistration = {
           workspaceId,
         }),
       isShareVisitor: Boolean(context.agentShareVisitor) || !!context.answersSomeoneElse,
+      onlyWhenLhMentioned: context.scope === 'page',
       operationId: context.operationId,
+      topicId: context.topicId,
       userId: context.userId,
       workspaceId: async () => workspaceId,
       workspaceIdHint: workspaceId,

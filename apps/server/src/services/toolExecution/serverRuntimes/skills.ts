@@ -149,6 +149,7 @@ class SkillServerRuntimeService implements SkillRuntimeService {
     name: string,
   ) => Promise<{ fileHash: string; url: string } | undefined>;
   private isSkillGranted?: (identifier: string) => boolean;
+  private onlyWhenLhMentioned: boolean;
   private shareVisitorBlocked: boolean;
   private wrapSandbox?: SandboxWrapper;
 
@@ -194,6 +195,8 @@ class SkillServerRuntimeService implements SkillRuntimeService {
     sandboxSpecification?: SandboxSessionSpecification;
     sandboxWorkingDir?: string;
     serverDB: LobeChatDatabase;
+    /** Page scope only: gate `lh` shim injection on a literal `lh` mention. */
+    onlyWhenLhMentioned?: boolean;
     /** Agent Share only: `lh` must not mint a creator-scoped token for a visitor. */
     shareVisitorBlocked?: boolean;
     skillModel: AgentSkillModel;
@@ -225,6 +228,7 @@ class SkillServerRuntimeService implements SkillRuntimeService {
     this.disabledSkillIds = options.disabledSkillIds ?? new Set();
     this.isLibrarySkillEnabled = options.isLibrarySkillEnabled;
     this.isSkillGranted = options.isSkillGranted;
+    this.onlyWhenLhMentioned = options.onlyWhenLhMentioned ?? false;
     this.shareVisitorBlocked = options.shareVisitorBlocked ?? false;
     this.wrapSandbox = options.wrapSandbox;
   }
@@ -309,8 +313,10 @@ class SkillServerRuntimeService implements SkillRuntimeService {
     });
     if (lark.error) return { command, error: lark.error };
 
+    const shouldResolveWorkspace =
+      !this.shareVisitorBlocked && (!this.onlyWhenLhMentioned || isLhCommand(command));
     const workspaceId =
-      this.workspaceId ?? (isLhCommand(command) ? await this.resolveWorkspaceId() : undefined);
+      this.workspaceId ?? (shouldResolveWorkspace ? await this.resolveWorkspaceId() : undefined);
     // `builtin-skills` IS reachable in an Agent Share visitor's run now (only its
     // two load APIs are), so this runtime does get constructed for one and the
     // guard is no longer redundant: `this.userId` is the CREATOR, and minting
@@ -318,13 +324,14 @@ class SkillServerRuntimeService implements SkillRuntimeService {
     // the creator's whole CLI surface. Nothing routes here today — the gate
     // strips `runCommand` / `execScript` before dispatch — so this is the
     // backstop for the day Agent Share grows an approval step and they open.
-    const result = await preprocessLhCommand(
-      lark.command,
-      this.userId,
+    const result = await preprocessLhCommand(lark.command, this.userId, {
+      agentId: this.agentId,
+      onlyWhenLhMentioned: this.onlyWhenLhMentioned,
+      operationId: this.operationId,
+      shareVisitorBlocked: this.shareVisitorBlocked,
+      topicId: this.topicId,
       workspaceId,
-      this.shareVisitorBlocked,
-      this.operationId,
-    );
+    });
 
     return { command: result.command, error: result.error };
   };
@@ -1149,6 +1156,7 @@ export const skillsRuntime: ServerRuntimeRegistration = {
       sandboxMode: sandbox.mode,
       sandboxSpecification: sandbox.specification,
       sandboxWorkingDir: sandbox.workingDir,
+      onlyWhenLhMentioned: context.scope === 'page',
       serverDB: context.serverDB,
       shareVisitorBlocked: !!context.agentShareVisitor || !!context.answersSomeoneElse,
       skillModel,

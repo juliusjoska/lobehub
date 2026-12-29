@@ -239,14 +239,57 @@ describe('tools marketRouter', () => {
       topicId: 'topic-1',
     });
 
-    expect(mockPreprocessLhCommand).toHaveBeenCalledWith(
-      'lh agent view agt_1',
-      'user-1',
-      'workspace-1',
-    );
+    expect(mockPreprocessLhCommand).toHaveBeenCalledWith('lh agent view agt_1', 'user-1', {
+      workspaceId: 'workspace-1',
+    });
     expect(mockSandboxCallTool).toHaveBeenCalledWith('runCommand', {
       command:
         'lh() { LOBEHUB_WORKSPACE_ID=\'workspace-1\' npx -y @lobehub/cli "$@"; }\nlh agent view agt_1',
+    });
+  });
+
+  it('should forward wrapped commands even when they do not literally mention lh', async () => {
+    const caller = marketRouter.createCaller({
+      serverDB: {},
+      userId: 'user-1',
+      workspaceId: 'workspace-1',
+    } as any);
+    mockPreprocessLhCommand.mockResolvedValueOnce({
+      command: 'WRAPPED(bash /tmp/run.sh)',
+      isLhCommand: false,
+      skipSkillLookup: false,
+    });
+    mockSandboxCallTool.mockResolvedValue({ result: { ok: true }, success: true });
+
+    await caller.execInSandbox({
+      params: { command: 'bash /tmp/run.sh' },
+      toolName: 'runCommand',
+      topicId: 'topic-1',
+    });
+
+    expect(mockSandboxCallTool).toHaveBeenCalledWith('runCommand', {
+      command: 'WRAPPED(bash /tmp/run.sh)',
+    });
+  });
+
+  it('should skip lh credential preprocessing for passive view-intent preview commands', async () => {
+    const caller = marketRouter.createCaller({
+      serverDB: {},
+      userId: 'user-1',
+      workspaceId: 'workspace-1',
+    } as any);
+    mockSandboxCallTool.mockResolvedValue({ result: { stdout: 'aGk=' }, success: true });
+
+    await caller.execInSandbox({
+      intent: 'view',
+      params: { command: 'base64 /workspace/image.png' },
+      toolName: 'runCommand',
+      topicId: 'topic-1',
+    });
+
+    expect(mockPreprocessLhCommand).not.toHaveBeenCalled();
+    expect(mockSandboxCallTool).toHaveBeenCalledWith('runCommand', {
+      command: 'base64 /workspace/image.png',
     });
   });
 
@@ -472,11 +515,9 @@ describe('tools marketRouter', () => {
       userId: 'someone-else',
     });
 
-    expect(mockPreprocessLhCommand).toHaveBeenCalledWith(
-      'lh agent view agt_1',
-      'caller-user',
-      undefined,
-    );
+    expect(mockPreprocessLhCommand).toHaveBeenCalledWith('lh agent view agt_1', 'caller-user', {
+      workspaceId: undefined,
+    });
     expect(mockCreateSandboxService).toHaveBeenCalledWith(
       expect.objectContaining({ topicId: 'topic-1', userId: 'caller-user' }),
     );

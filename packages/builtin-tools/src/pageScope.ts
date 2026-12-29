@@ -5,10 +5,11 @@ import type {
 } from '@lobechat/types';
 
 /**
- * `lh` anywhere in a command, the same permissive test the server uses to inject
- * the user's credentials into it (`LH_COMMAND_PATTERN` in `preprocessLhCommand`):
- * a false positive costs one extra confirmation, a false negative runs an
- * account-changing command unasked.
+ * `lh` anywhere in a command, matching `LH_COMMAND_PATTERN` in
+ * `preprocessLhCommand`. In page scope, the server keeps the `lh` shim gated on
+ * this same predicate (`onlyWhenLhMentioned: true`) so an unconfirmed shell
+ * command never receives the user's credentials: a false positive costs one
+ * extra confirmation, a false negative runs an account-changing command unasked.
  */
 const LH_INVOCATION = String.raw`(?<![\w./~-])lh(?![\w./-])`;
 
